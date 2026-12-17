@@ -25,21 +25,25 @@ public class SeatLockService {
 
         if (seatOpt.isPresent()) {
             seat = seatOpt.get();
-            // If it is already locked by someone else and the lock hasn't expired yet, reject the request
-            if (!"AVAILABLE".equals(seat.getStatus()) && 
-                seat.getLockedUntil() != null && 
-                seat.getLockedUntil().isAfter(LocalDateTime.now()) && 
+
+            // Never allow locking an already BOOKED seat
+            if ("BOOKED".equals(seat.getStatus())) {
+                return false;
+            }
+
+            // Reject if currently LOCKED by another user and NOT expired
+            if ("LOCKED".equals(seat.getStatus()) &&
+                seat.getLockedUntil() != null &&
+                seat.getLockedUntil().isAfter(LocalDateTime.now()) &&
                 !userEmail.equals(seat.getLockedBy())) {
-                return false; 
+                return false;
             }
         } else {
-            // First time this seat is being clicked, create it in the database
             seat = new ShowSeat();
             seat.setShowScheduleId(showId);
             seat.setSeatNumber(seatNumber);
         }
 
-        // Apply the lock
         seat.setStatus("LOCKED");
         seat.setLockedBy(userEmail);
         seat.setLockedUntil(LocalDateTime.now().plusMinutes(5));
@@ -53,7 +57,6 @@ public class SeatLockService {
         Optional<ShowSeat> seatOpt = showSeatRepository.findByShowScheduleIdAndSeatNumber(showId, seatNumber);
         if (seatOpt.isPresent()) {
             ShowSeat seat = seatOpt.get();
-            // Only the user who locked it can unlock it
             if (userEmail.equals(seat.getLockedBy()) && "LOCKED".equals(seat.getStatus())) {
                 seat.setStatus("AVAILABLE");
                 seat.setLockedBy(null);
@@ -63,15 +66,17 @@ public class SeatLockService {
         }
     }
 
-    // 3. Background Job: Auto-Release expired seats every 60 seconds
+    // 3. Background Job: Auto-release expired seats every 60 seconds
     @Scheduled(fixedRate = 60000)
     @Transactional
     public void releaseExpiredLocks() {
         List<ShowSeat> allSeats = showSeatRepository.findAll();
         LocalDateTime now = LocalDateTime.now();
-        
+
         for (ShowSeat seat : allSeats) {
-            if ("LOCKED".equals(seat.getStatus()) && seat.getLockedUntil() != null && seat.getLockedUntil().isBefore(now)) {
+            if ("LOCKED".equals(seat.getStatus()) &&
+                seat.getLockedUntil() != null &&
+                seat.getLockedUntil().isBefore(now)) {
                 seat.setStatus("AVAILABLE");
                 seat.setLockedBy(null);
                 seat.setLockedUntil(null);
@@ -79,5 +84,29 @@ public class SeatLockService {
                 System.out.println("System automatically released expired lock for seat: " + seat.getSeatNumber());
             }
         }
+    }
+
+    // 4. Verify user still owns active, unexpired locks for all requested seats
+    public boolean areSeatsLockedByUser(Long showId, List<String> seatNumbers, String userEmail) {
+        if (seatNumbers == null || seatNumbers.isEmpty() || userEmail == null) {
+            return false;
+        }
+
+        LocalDateTime now = LocalDateTime.now();
+        for (String s : seatNumbers) {
+            Optional<ShowSeat> seatOpt = showSeatRepository.findByShowScheduleIdAndSeatNumber(showId, s.trim());
+            if (seatOpt.isEmpty()) return false;
+
+            ShowSeat seat = seatOpt.get();
+            boolean valid = "LOCKED".equals(seat.getStatus())
+                    && userEmail.equals(seat.getLockedBy())
+                    && seat.getLockedUntil() != null
+                    && seat.getLockedUntil().isAfter(now);
+
+            if (!valid) {
+                return false;
+            }
+        }
+        return true;
     }
 }
