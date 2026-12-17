@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 
 // Helper to dynamically load the Razorpay checkout script
@@ -15,13 +15,14 @@ const loadRazorpayScript = () => {
 function SeatSelection() {
   const { showId } = useParams();
   const navigate = useNavigate();
+  const razorpayRef = useRef(null);
 
   const [schedule, setSchedule] = useState(null);
   const [movie, setMovie] = useState(null);
   const [theatre, setTheatre] = useState(null);
-  
+
   const [selectedSeats, setSelectedSeats] = useState([]);
-  const [bookedSeats, setBookedSeats] = useState([]); 
+  const [bookedSeats, setBookedSeats] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [timeLeft, setTimeLeft] = useState(300);
 
@@ -41,39 +42,44 @@ function SeatSelection() {
           fetch(`${API_BASE}/Movies`),
           fetch(`${API_BASE}/Theatres`),
           fetch(`${API_BASE}/Bookings/show/${showId}`),
-          fetch(`${API_BASE}/Seats/locked/${showId}`) // NEW: Fetch active locks
+          fetch(`${API_BASE}/Seats/locked/${showId}`)
         ]);
 
         if (schedulesRes.ok && moviesRes.ok && theatresRes.ok) {
           const schedules = await schedulesRes.json();
           const movies = await moviesRes.json();
           const theatres = await theatresRes.json();
-          
+
           let unavailableSeats = [];
-          
+
           // 1. Extract permanently booked seats
           if (ticketsRes.ok) {
-              const tickets = await ticketsRes.json();
-              tickets.forEach(ticket => {
-                  if(ticket.seats) {
-                      const seats = ticket.seats.split(',').map(s => s.trim()).filter(Boolean);
-                      unavailableSeats = [...unavailableSeats, ...seats];
-                  }
-              });
+            const tickets = await ticketsRes.json();
+            tickets.forEach(ticket => {
+              if (ticket.seats) {
+                const seats = ticket.seats.split(',').map(s => s.trim()).filter(Boolean);
+                unavailableSeats = [...unavailableSeats, ...seats];
+              }
+            });
           }
 
-          // 2. Extract temporarily locked seats (held by OTHER users)
+          // 2. Extract actively locked or booked seats held by OTHER users
           if (locksRes.ok) {
-              const locks = await locksRes.json();
-              locks.forEach(lock => {
-                  if ((lock.status === 'LOCKED' || lock.status === 'BOOKED') && lock.lockedBy !== loggedInUser?.email) {
-                      if (!unavailableSeats.includes(lock.seatNumber)) {
-                          unavailableSeats.push(lock.seatNumber);
-                      }
-                  }
-              });
+            const locks = await locksRes.json();
+            const now = new Date();
+            locks.forEach(lock => {
+              const isBooked = lock.status === 'BOOKED';
+              const isActiveOtherLock =
+                lock.status === 'LOCKED' &&
+                lock.lockedBy !== loggedInUser?.email &&
+                (!lock.lockedUntil || new Date(lock.lockedUntil) > now);
+
+              if ((isBooked || isActiveOtherLock) && !unavailableSeats.includes(lock.seatNumber)) {
+                unavailableSeats.push(lock.seatNumber);
+              }
+            });
           }
-          
+
           setBookedSeats(unavailableSeats);
 
           const currentSchedule = schedules.find(s => s.id.toString() === showId.toString());
@@ -93,6 +99,7 @@ function SeatSelection() {
     fetchShowDetails();
   }, [showId, loggedInUser?.email]);
 
+  // Countdown timer: auto-closes Razorpay if 5 minutes expire
   useEffect(() => {
     let timer;
     if (selectedSeats.length > 0) {
@@ -100,15 +107,19 @@ function SeatSelection() {
         setTimeLeft(prev => {
           if (prev <= 1) {
             clearInterval(timer);
+            if (razorpayRef.current) {
+              razorpayRef.current.close();
+              razorpayRef.current = null;
+            }
             alert("Your 5-minute reservation window has expired. Seats have been released.");
-            setSelectedSeats([]); 
-            return 300; 
+            setSelectedSeats([]);
+            return 300;
           }
           return prev - 1;
         });
       }, 1000);
     } else {
-      setTimeLeft(300); 
+      setTimeLeft(300);
     }
     return () => clearInterval(timer);
   }, [selectedSeats.length]);
@@ -120,10 +131,10 @@ function SeatSelection() {
   ];
   const seatsPerRow = 12;
 
-  // UPGRADED: Now communicates with Java to physically lock the seat
+  // Communicates with Java to physically lock/unlock the seat
   const toggleSeat = async (seatId, price) => {
     if (bookedSeats.includes(seatId)) return;
-    
+
     if (!loggedInUser) {
       alert("Session expired. Please log in to book tickets.");
       navigate('/auth');
@@ -159,12 +170,10 @@ function SeatSelection() {
         });
 
         if (response.ok) {
-          // Success! Java locked it for us. Turn it green.
           setSelectedSeats(prev => [...prev, { id: seatId, price }]);
         } else {
-          // Alert other users politely
           alert("Sorry, this seat was just taken by another user. Please choose another.");
-          setBookedSeats(prev => [...prev, seatId]); // Instantly turn it gray
+          setBookedSeats(prev => [...prev, seatId]);
         }
       } catch (e) {
         console.error("Network error locking seat", e);
@@ -177,7 +186,7 @@ function SeatSelection() {
     return selectedSeats.reduce((total, seat) => total + seat.price, 0);
   };
 
-const handleProceedToPayment = async () => {
+  const handleProceedToPayment = async () => {
     if (selectedSeats.length === 0) {
       alert("Please select at least one seat to proceed.");
       return;
@@ -198,37 +207,52 @@ const handleProceedToPayment = async () => {
         return;
       }
 
-      // 2. Ask Java to create a Razorpay Order
+      // 2. Ask Java to verify active locks AND create a Razorpay Order
       const orderResponse = await fetch(`${API_BASE}/payment/create-order`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ amount: totalAmount })
+        body: JSON.stringify({
+          amount: totalAmount,
+          showId: parseInt(showId),
+          seats: selectedSeats.map(s => s.id),
+          userEmail: loggedInUser.email
+        })
       });
-      const orderData = await orderResponse.json();
 
-      // 3. Configure the Razorpay Popup
+      const orderData = await orderResponse.json();
+      if (!orderResponse.ok) {
+        alert(orderData.error || "Your seat reservation has expired. Please select seats again.");
+        window.location.reload();
+        return;
+      }
+
+      const formattedTime = schedule.showTime.includes('T')
+        ? schedule.showTime.split('T')[1].substring(0, 5)
+        : schedule.showTime.substring(0, 5);
+
+      // 3. Configure the Razorpay Popup with built-in timeout synced to remaining lock time
       const options = {
-        key: "rzp_test_TMVnVixTkdMS28", // PASTE YOUR KEY_ID HERE
+        key: "rzp_test_TMVnVixTkdMS28",
         amount: orderData.amount,
         currency: orderData.currency,
+        timeout: timeLeft,
         name: "Smart Ticketing System",
         description: `${movie.title} - ${selectedSeats.length} Tickets`,
         order_id: orderData.id,
         handler: async function (response) {
-          // 4. THIS RUNS ONLY IF PAYMENT IS SUCCESSFUL!
-          alert(`Payment Successful! Payment ID: ${response.razorpay_payment_id}`);
-          
-          // Now save the actual ticket to the database
+          razorpayRef.current = null;
+
+          // 4. Save the ticket only if backend confirms locks are still valid
           const ticketPayload = {
             userEmail: loggedInUser.email,
             showScheduleId: parseInt(showId),
             movieTitle: movie.title,
             theatreName: theatre.name,
             showDate: schedule.showDate,
-            showTime: schedule.showTime.split('T')[1].substring(0, 5),
-            seats: selectedSeats.map(s => s.id).join(', '), 
+            showTime: formattedTime,
+            seats: selectedSeats.map(s => s.id).join(', '),
             totalAmount: totalAmount,
-            status: "CONFIRMED" 
+            status: "CONFIRMED"
           };
 
           try {
@@ -239,12 +263,21 @@ const handleProceedToPayment = async () => {
             });
 
             if (bookingResponse.ok) {
+              alert(`Payment Successful! Payment ID: ${response.razorpay_payment_id}`);
               navigate('/my-tickets-qr');
             } else {
-              alert("Payment captured, but ticket generation failed. Contact support.");
+              const errData = await bookingResponse.json().catch(() => ({}));
+              alert(errData.message || "Seat lock expired during payment. Refund will be initiated.");
+              window.location.reload();
             }
           } catch (error) {
             console.error("Booking error:", error);
+            alert("Payment captured, but ticket generation failed. Contact support.");
+          }
+        },
+        modal: {
+          ondismiss: function () {
+            razorpayRef.current = null;
           }
         },
         prefill: {
@@ -252,12 +285,13 @@ const handleProceedToPayment = async () => {
           email: loggedInUser.email,
         },
         theme: {
-          color: "#F84464" // BookMyShow Pink!
+          color: "#F84464"
         }
       };
 
-      // Open the payment popup
+      // Open the payment popup and keep a ref so timer can force-close it
       const paymentObject = new window.Razorpay(options);
+      razorpayRef.current = paymentObject;
       paymentObject.open();
 
     } catch (error) {
@@ -275,11 +309,13 @@ const handleProceedToPayment = async () => {
   if (isLoading) return <h2 style={{ textAlign: 'center', marginTop: '100px' }}>Loading seat map...</h2>;
   if (!schedule) return <h2 style={{ textAlign: 'center', marginTop: '100px', color: 'red' }}>Show not found!</h2>;
 
-  const displayTime = schedule.showTime.split('T')[1].substring(0, 5);
+  const displayTime = schedule.showTime.includes('T')
+    ? schedule.showTime.split('T')[1].substring(0, 5)
+    : schedule.showTime.substring(0, 5);
 
   return (
     <div style={{ backgroundColor: '#f4f4f5', minHeight: '100vh', paddingBottom: '100px' }}>
-      
+
       <div style={styles.headerBar}>
         <div style={{ maxWidth: '1000px', margin: '0 auto', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
           <div>
@@ -293,7 +329,7 @@ const handleProceedToPayment = async () => {
       </div>
 
       <div style={{ maxWidth: '1000px', margin: '40px auto', padding: '0 20px' }}>
-        
+
         <div style={styles.screenContainer}>
           <div style={styles.screen}></div>
           <p style={styles.screenText}>All eyes this way</p>
@@ -307,7 +343,7 @@ const handleProceedToPayment = async () => {
                 <span>₹ {schedule[category.priceKey]}</span>
               </div>
               <hr style={{ border: 'none', borderTop: '1px solid #ddd', marginBottom: '20px' }} />
-              
+
               {category.rows.map(rowLabel => (
                 <div key={rowLabel} style={styles.row}>
                   <span style={styles.rowLabel}>{rowLabel}</span>
@@ -315,10 +351,10 @@ const handleProceedToPayment = async () => {
                     {[...Array(seatsPerRow)].map((_, index) => {
                       const seatNum = index + 1;
                       const seatId = `${rowLabel}${seatNum}`;
-                      
+
                       const isSelected = selectedSeats.some(s => s.id === seatId);
-                      const isBooked = bookedSeats.includes(seatId); 
-                      
+                      const isBooked = bookedSeats.includes(seatId);
+
                       let currentStyle = styles.seatAvailable;
                       if (isBooked) currentStyle = styles.seatBooked;
                       else if (isSelected) currentStyle = styles.seatSelected;
@@ -328,7 +364,7 @@ const handleProceedToPayment = async () => {
                           key={seatId}
                           onClick={() => toggleSeat(seatId, schedule[category.priceKey])}
                           style={currentStyle}
-                          disabled={isBooked} 
+                          disabled={isBooked}
                           title={isBooked ? 'Already Booked or Locked' : `${seatId} - ₹${schedule[category.priceKey]}`}
                         >
                           {seatNum}
@@ -392,4 +428,4 @@ const styles = {
   timerBadge: { backgroundColor: '#e74c3c', color: 'white', padding: '3px 8px', borderRadius: '4px', fontSize: '0.8rem', fontWeight: 'bold', letterSpacing: '1px' }
 };
 
-export default SeatSelection; //default value
+export default SeatSelection;
