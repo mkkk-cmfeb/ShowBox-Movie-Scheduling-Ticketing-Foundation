@@ -2,13 +2,15 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import HeroSlider from '../components/HeroSlider.jsx';
 import MoviePoster from '../components/MoviePoster.jsx';
+import { API_BASE as ROOT_API } from '../config';
+
 
 function Home() {
   const [movies, setMovies] = useState([]);
   const [loading, setLoading] = useState(true);
   const navigate = useNavigate();
 
-  const API_BASE = "http://localhost:8080/api/Movies";
+   const API_BASE = ROOT_API + "/Movies";
 
   useEffect(() => {
     const fetchMovies = async () => {

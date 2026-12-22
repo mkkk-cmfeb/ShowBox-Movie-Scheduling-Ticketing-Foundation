@@ -5,6 +5,7 @@ import com.razorpay.RazorpayClient;
 import com.showbox.service.SeatLockService;
 import org.json.JSONObject;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -16,9 +17,11 @@ import java.util.Map;
 @CrossOrigin(origins = "*")
 public class PaymentController {
 
-    // ⚠️ PASTE YOUR RAZORPAY TEST KEYS HERE
-    private static final String KEY_ID = "rzp_test_TMVnVixTkdMS28";
-    private static final String KEY_SECRET = "Ud4bFW5I3qiCJG4JL7ZYqRok";
+    @Value("${razorpay.key.id:}")
+    private String keyId;
+
+    @Value("${razorpay.key.secret:}")
+    private String keySecret;
 
     @Autowired
     private SeatLockService seatLockService;
@@ -26,6 +29,12 @@ public class PaymentController {
     @PostMapping("/create-order")
     public ResponseEntity<?> createOrder(@RequestBody Map<String, Object> data) {
         try {
+            if (keyId.isBlank() || keySecret.isBlank()) {
+                return ResponseEntity.status(503).body(
+                        Map.of("error", "Payment gateway keys are not configured.")
+                );
+            }
+
             // 1. If this request is for movie tickets, verify active seat locks BEFORE creating an order
             if (data.containsKey("showId") && data.containsKey("seats") && data.containsKey("userEmail")) {
                 Long showId = Long.parseLong(data.get("showId").toString());
@@ -46,8 +55,8 @@ public class PaymentController {
             // 2. Safely read the total amount from React
             int amount = ((Number) data.get("amount")).intValue();
 
-            // 3. Initialize Razorpay Client
-            RazorpayClient razorpay = new RazorpayClient(KEY_ID, KEY_SECRET);
+            // 3. Initialize Razorpay Client using environment variables
+            RazorpayClient razorpay = new RazorpayClient(keyId, keySecret);
 
             // 4. Create an Order Request
             JSONObject orderRequest = new JSONObject();

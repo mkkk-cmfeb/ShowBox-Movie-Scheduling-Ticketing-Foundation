@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import QRCode from '../components/QRCode.jsx';
+import { API_BASE } from '../config';
 
 function MyTickets() {
   const [bookings, setBookings] = useState([]);
@@ -10,7 +11,6 @@ function MyTickets() {
   const [isLoading, setIsLoading] = useState(true);
   const navigate = useNavigate();
 
-  const API_BASE = "http://localhost:8080/api";
 
   useEffect(() => {
     const userStr = localStorage.getItem("user");

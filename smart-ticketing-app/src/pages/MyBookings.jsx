@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import QRCode from '../components/QRCode.jsx';
+import { API_BASE } from '../config';
 
 function MyBookings() {
   const navigate = useNavigate();
@@ -8,7 +9,6 @@ function MyBookings() {
   const [isLoading, setIsLoading] = useState(true);
   const [user, setUser] = useState(null);
 
-  const API_BASE = "http://localhost:8080/api";
 
   useEffect(() => {
     // 1. Verify Authentication

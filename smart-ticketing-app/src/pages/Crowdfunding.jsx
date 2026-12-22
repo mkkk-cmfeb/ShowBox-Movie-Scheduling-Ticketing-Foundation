@@ -1,5 +1,20 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { API_BASE } from '../config';
+
+// Helper to dynamically load the Razorpay checkout script
+const loadRazorpayScript = () => {
+  if (window.Razorpay) {
+    return Promise.resolve(true);
+  }
+  return new Promise((resolve) => {
+    const script = document.createElement('script');
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+};
 
 function Crowdfunding() {
   const [campaigns, setCampaigns] = useState([]);
@@ -7,7 +22,6 @@ function Crowdfunding() {
   const [isLoading, setIsLoading] = useState(true);
   const navigate = useNavigate();
 
-  const API_BASE = "http://localhost:8080/api";
   const userStr = localStorage.getItem("user");
   const loggedInUser = userStr ? JSON.parse(userStr) : null;
 
@@ -36,21 +50,10 @@ function Crowdfunding() {
     }));
   };
 
-  // Helper to load Razorpay
-  const loadRazorpayScript = () => {
-    return new Promise((resolve) => {
-      const script = document.createElement('script');
-      script.src = 'https://checkout.razorpay.com/v1/checkout.js';
-      script.onload = () => resolve(true);
-      script.onerror = () => resolve(false);
-      document.body.appendChild(script);
-    });
-  };
-
   // 2. Process the Donation via Razorpay
   const handleDonateClick = async (campaign) => {
-    const amount = parseInt(donationInputs[campaign.id]);
-    
+    const amount = parseInt(donationInputs[campaign.id], 10);
+
     if (!amount || amount <= 0) {
       alert("Please enter a valid donation amount.");
       return;
@@ -59,6 +62,12 @@ function Crowdfunding() {
     if (!loggedInUser) {
       alert("Please log in to support a campaign.");
       navigate('/auth');
+      return;
+    }
+
+    const razorpayKey = import.meta.env.VITE_RAZORPAY_KEY_ID;
+    if (!razorpayKey) {
+      alert("Razorpay Key ID is missing. Check VITE_RAZORPAY_KEY_ID in .env.");
       return;
     }
 
@@ -75,17 +84,21 @@ function Crowdfunding() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ amount: amount })
       });
-      const orderData = await orderResponse.json();
+
+      const orderData = await orderResponse.json().catch(() => ({}));
+      if (!orderResponse.ok) {
+        alert(orderData.error || "Could not create Razorpay order.");
+        return;
+      }
 
       const options = {
-        key: "rzp_test_TMVnVixTkdMS28", // ⚠️ PASTE YOUR KEY_ID HERE
+        key: razorpayKey,
         amount: orderData.amount,
         currency: orderData.currency,
         name: "ShowBox Crowdfunding",
         description: `Backing: ${campaign.title}`,
         order_id: orderData.id,
         handler: async function (response) {
-          
           // 3. On success, save to database and update progress bar!
           const donationPayload = {
             campaignId: campaign.id,
@@ -94,15 +107,23 @@ function Crowdfunding() {
             razorpayPaymentId: response.razorpay_payment_id
           };
 
-          const donateRes = await fetch(`${API_BASE}/crowdfund/donate`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(donationPayload)
-          });
+          try {
+            const donateRes = await fetch(`${API_BASE}/crowdfund/donate`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(donationPayload)
+            });
 
-          if (donateRes.ok) {
-            alert(`Thank you! Your donation of ₹${amount} was successful.`);
-            window.location.reload(); // Refresh to show the updated progress bar
+            if (donateRes.ok) {
+              alert(`Thank you! Your donation of ₹${amount} was successful.`);
+              window.location.reload(); // Refresh to show the updated progress bar
+            } else {
+              const errData = await donateRes.json().catch(() => ({}));
+              alert(errData.message || errData.error || "Payment captured, but saving the donation failed.");
+            }
+          } catch (error) {
+            console.error("Donation save error:", error);
+            alert("Payment captured, but could not reach the server to update the campaign.");
           }
         },
         prefill: {
@@ -117,6 +138,7 @@ function Crowdfunding() {
 
     } catch (error) {
       console.error("Donation error:", error);
+      alert("Could not initialize payment gateway.");
     }
   };
 
@@ -125,10 +147,11 @@ function Crowdfunding() {
   return (
     <div style={{ backgroundColor: '#f4f4f5', minHeight: '100vh', padding: '40px 20px' }}>
       <div style={{ maxWidth: '1000px', margin: '0 auto' }}>
-        
+
         <div style={{ textAlign: 'center', marginBottom: '40px' }}>
           <h1 style={{ color: '#2c3e50', fontSize: '2.5rem', margin: '0 0 10px 0' }}>ShowBox Crowdfunding</h1>
-          <p style={{ color: '#7f8c8d', fontSize: '1.1rem' }}>Support community screenings, independent filmmakers, and theatre upgrades.</p>
+          <p style={{ color: '#7f8c8d', fontSize: '1.1rem', margin: '0 0 6px 0' }}>Support community screenings, independent filmmakers, and theatre upgrades.</p>
+          <p style={{ color: '#95a5a6', fontSize: '0.85rem', margin: 0 }}>Test Mode — no real money charged</p>
         </div>
 
         <div style={styles.grid}>
@@ -138,15 +161,15 @@ function Crowdfunding() {
             return (
               <div key={campaign.id} style={styles.card}>
                 <img src={campaign.imageUrl} alt={campaign.title} style={styles.cardImage} />
-                
+
                 <div style={styles.cardBody}>
                   <h2 style={styles.title}>{campaign.title}</h2>
                   <p style={styles.description}>{campaign.description}</p>
-                  
+
                   <div style={styles.progressContainer}>
                     <div style={{ ...styles.progressBar, width: `${progressPercentage}%` }}></div>
                   </div>
-                  
+
                   <div style={styles.statsRow}>
                     <div>
                       <span style={styles.statValue}>₹ {campaign.raisedAmount?.toLocaleString() || 0}</span>
@@ -160,9 +183,9 @@ function Crowdfunding() {
 
                   <div style={styles.donateAction}>
                     <span style={styles.currencySymbol}>₹</span>
-                    <input 
-                      type="number" 
-                      placeholder="Amount" 
+                    <input
+                      type="number"
+                      placeholder="Amount"
                       style={styles.inputField}
                       value={donationInputs[campaign.id] || ''}
                       onChange={(e) => handleInputChange(campaign.id, e.target.value)}

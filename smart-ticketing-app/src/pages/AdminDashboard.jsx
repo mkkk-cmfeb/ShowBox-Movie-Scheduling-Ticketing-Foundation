@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import MoviePoster from '../components/MoviePoster.jsx';
 import ManageCampaigns from '../components/ManageCampaigns';
+import { API_BASE } from '../config';
 
 function AdminDashboard() {
   const navigate = useNavigate();
@@ -33,7 +34,7 @@ function AdminDashboard() {
   const [theatresList, setTheatresList] = useState([]);
   const [isListLoading, setIsListLoading] = useState(false);
 
-  const API_BASE = "http://localhost:8080/api";
+  
 
   // Security Check
   useEffect(() => {

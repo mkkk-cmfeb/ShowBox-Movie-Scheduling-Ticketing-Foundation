@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import MoviePoster from '../components/MoviePoster.jsx';
+import { API_BASE } from '../config';
 
 function BookTicket() {
   const { id } = useParams(); 
@@ -19,7 +20,6 @@ function BookTicket() {
 
   const [isLoading, setIsLoading] = useState(true);
 
-  const API_BASE = "http://localhost:8080/api";
 
   const generateNext7Days = () => {
     const dates = [];

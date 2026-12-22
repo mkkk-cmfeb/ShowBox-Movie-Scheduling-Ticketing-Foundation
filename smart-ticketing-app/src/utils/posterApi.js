@@ -2,7 +2,7 @@
 // Docs: https://www.omdbapi.com/
 
 const OMDb_URL = "https://www.omdbapi.com/";
-const API_KEY = "8cdc8ae4";
+const API_KEY = import.meta.env.VITE_OMDB_API_KEY;
 const CACHE_KEY = "showbox_poster_cache_v3";
 const CACHE_TTL = 1000 * 60 * 60 * 24 * 7; // 7 days
 const REQUEST_TIMEOUT = 8000;
@@ -50,6 +50,8 @@ const fetchWithTimeout = async (url) => {
 
 // Query OMDb by exact title. Returns the poster URL or null.
 const lookupByTitle = async (title) => {
+  if (!API_KEY) return null;
+
   const params = new URLSearchParams({
     apikey: API_KEY,
     t: title,

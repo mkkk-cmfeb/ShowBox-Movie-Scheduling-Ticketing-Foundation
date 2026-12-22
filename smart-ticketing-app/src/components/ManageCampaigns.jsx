@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react';
+import { API_BASE } from '../config';
 
 function ManageCampaigns() {
   const [campaigns, setCampaigns] = useState([]);
@@ -18,7 +19,6 @@ function ManageCampaigns() {
     theatreId: ''
   });
 
-  const API_BASE = "http://localhost:8080/api";
 
   // Fetch all required data on load
   const fetchData = async () => {

@@ -1,8 +1,12 @@
 import { useState, useEffect, useRef } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
+import { API_BASE } from '../config';
 
 // Helper to dynamically load the Razorpay checkout script
 const loadRazorpayScript = () => {
+  if (window.Razorpay) {
+    return Promise.resolve(true);
+  }
   return new Promise((resolve) => {
     const script = document.createElement('script');
     script.src = 'https://checkout.razorpay.com/v1/checkout.js';
@@ -26,7 +30,6 @@ function SeatSelection() {
   const [isLoading, setIsLoading] = useState(true);
   const [timeLeft, setTimeLeft] = useState(300);
 
-  const API_BASE = "http://localhost:8080/api";
   const MAX_SEATS = 6;
 
   // Get the logged-in user to track who owns the locks
@@ -99,30 +102,31 @@ function SeatSelection() {
     fetchShowDetails();
   }, [showId, loggedInUser?.email]);
 
-  // Countdown timer: auto-closes Razorpay if 5 minutes expire
+  // Countdown timer: ticks every second while seats are selected
   useEffect(() => {
-    let timer;
-    if (selectedSeats.length > 0) {
-      timer = setInterval(() => {
-        setTimeLeft(prev => {
-          if (prev <= 1) {
-            clearInterval(timer);
-            if (razorpayRef.current) {
-              razorpayRef.current.close();
-              razorpayRef.current = null;
-            }
-            alert("Your 5-minute reservation window has expired. Seats have been released.");
-            setSelectedSeats([]);
-            return 300;
-          }
-          return prev - 1;
-        });
-      }, 1000);
-    } else {
+    if (selectedSeats.length === 0) {
       setTimeLeft(300);
+      return;
     }
+
+    const timer = setInterval(() => {
+      setTimeLeft(prev => (prev > 0 ? prev - 1 : 0));
+    }, 1000);
+
     return () => clearInterval(timer);
   }, [selectedSeats.length]);
+
+  // Auto-close Razorpay popup and release selection when timer hits 0
+  useEffect(() => {
+    if (selectedSeats.length > 0 && timeLeft === 0) {
+      if (razorpayRef.current) {
+        razorpayRef.current.close();
+        razorpayRef.current = null;
+      }
+      alert("Your 5-minute reservation window has expired. Seats have been released.");
+      setSelectedSeats([]);
+    }
+  }, [timeLeft, selectedSeats.length]);
 
   const seatLayout = [
     { tier: 'Premium', priceKey: 'premiumPrice', rows: ['A', 'B'] },
@@ -197,6 +201,12 @@ function SeatSelection() {
       return;
     }
 
+    const razorpayKey = import.meta.env.VITE_RAZORPAY_KEY_ID;
+    if (!razorpayKey) {
+      alert("Razorpay Key ID is missing. Check VITE_RAZORPAY_KEY_ID in .env.");
+      return;
+    }
+
     const totalAmount = calculateTotal();
 
     try {
@@ -232,12 +242,12 @@ function SeatSelection() {
 
       // 3. Configure the Razorpay Popup with built-in timeout synced to remaining lock time
       const options = {
-        key: "rzp_test_TMVnVixTkdMS28",
+        key: razorpayKey,
         amount: orderData.amount,
         currency: orderData.currency,
-        timeout: timeLeft,
+        timeout: Math.max(timeLeft, 1),
         name: "Smart Ticketing System",
-        description: `${movie.title} - ${selectedSeats.length} Tickets`,
+        description: `${movie?.title || 'Movie'} - ${selectedSeats.length} Tickets`,
         order_id: orderData.id,
         handler: async function (response) {
           razorpayRef.current = null;
@@ -246,8 +256,8 @@ function SeatSelection() {
           const ticketPayload = {
             userEmail: loggedInUser.email,
             showScheduleId: parseInt(showId),
-            movieTitle: movie.title,
-            theatreName: theatre.name,
+            movieTitle: movie?.title,
+            theatreName: theatre?.name,
             showDate: schedule.showDate,
             showTime: formattedTime,
             seats: selectedSeats.map(s => s.id).join(', '),
@@ -267,7 +277,7 @@ function SeatSelection() {
               navigate('/my-tickets-qr');
             } else {
               const errData = await bookingResponse.json().catch(() => ({}));
-              alert(errData.message || "Seat lock expired during payment. Refund will be initiated.");
+              alert(errData.message || errData.error || "Seat lock expired during payment. Refund will be initiated.");
               window.location.reload();
             }
           } catch (error) {
@@ -397,9 +407,14 @@ function SeatSelection() {
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
               <h2 style={{ margin: 0, color: '#fff' }}>Total: ₹{calculateTotal()}</h2>
-              <button onClick={handleProceedToPayment} style={styles.payBtn}>
-                Proceed to Pay
-              </button>
+              <div style={{ textAlign: 'right' }}>
+                <button onClick={handleProceedToPayment} style={styles.payBtn}>
+                  Proceed to Pay
+                </button>
+                <p style={{ margin: '4px 0 0 0', color: '#bdc3c7', fontSize: '0.72rem' }}>
+                  Test Mode — no real money charged
+                </p>
+              </div>
             </div>
           </div>
         </div>

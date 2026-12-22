@@ -1,11 +1,12 @@
 import { useState } from 'react';
+import { API_BASE as ROOT_API } from '../config';
 
 function Auth() {
   const [isLogin, setIsLogin] = useState(true);
   const [formData, setFormData] = useState({ name: '', email: '', password: '', phone: '' });
   const [errorMsg, setErrorMsg] = useState('');
 
-  const API_BASE = "http://localhost:8080/api/Auth";
+  const API_BASE = ROOT_API + "/Auth";
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
